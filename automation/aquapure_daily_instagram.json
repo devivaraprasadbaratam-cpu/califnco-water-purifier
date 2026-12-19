@@ -1,0 +1,241 @@
+{
+  "name": "AquaPure Daily Instagram AI Post",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "days",
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "node-schedule-trigger",
+      "name": "Daily Schedule Trigger (9 AM)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [220, 300]
+    },
+    {
+      "parameters": {
+        "operation": "read",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "options": {}
+      },
+      "id": "node-sheets-read",
+      "name": "Read Product Queue (Google Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [440, 300]
+    },
+    {
+      "parameters": {
+        "jsCode": "const rows = $input.all().map(i => i.json);\nconst next = rows.find(r => (r.Status || '').toLowerCase() === 'pending');\nif (!next) {\n  throw new Error('No Pending product rows found in Google Sheet.');\n}\nreturn [{ json: next }];"
+      },
+      "id": "node-pick-one",
+      "name": "Pick 1 Pending Product",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [660, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key=YOUR_GEMINI_API_KEY",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [{ text: `Write a crisp, high-converting Instagram post caption (max 4 lines, friendly Indian English tone) promoting this water purifier product: ${$json.Name} (${$json.Category}), priced at ₹${$json.RetailPrice}. Highlights: ${$json.Description}. End with a clear call to action and 10 relevant hashtags (no markdown bolding).` }] }] }) }}",
+        "options": {}
+      },
+      "id": "node-gemini-caption",
+      "name": "Generate Caption (Gemini API)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 180]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://router.huggingface.co/hf-inference/models/black-forest-labs/FLUX.1-schnell",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_HUGGINGFACE_TOKEN"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ inputs: `Clean studio commercial product photography of ${$('Pick 1 Pending Product').item.json.Name}, modern sleek water purification hardware, crystal clear water splashes, minimalist light blue background, soft studio lighting, 4k photorealistic, no text, no watermark` }) }}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "node-hf-image",
+      "name": "Generate Product Image (Hugging Face)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [880, 420]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.cloudinary.com/v1_1/YOUR_CLOUDINARY_CLOUD_NAME/image/upload",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "name": "upload_preset",
+              "value": "YOUR_UNSIGNED_UPLOAD_PRESET"
+            },
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "data"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-cloudinary",
+      "name": "Upload Public Image (Cloudinary)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1120, 420]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/YOUR_IG_USER_ID/media",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "image_url",
+              "value": "={{ $json.secure_url }}"
+            },
+            {
+              "name": "caption",
+              "value": "={{ $('Generate Caption (Gemini API)').item.json.candidates[0].content.parts[0].text }}"
+            },
+            {
+              "name": "access_token",
+              "value": "YOUR_META_PAGE_ACCESS_TOKEN"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-ig-container",
+      "name": "Create IG Media Container (Meta)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1340, 300]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://graph.facebook.com/v21.0/YOUR_IG_USER_ID/media_publish",
+        "sendQuery": true,
+        "queryParameters": {
+          "parameters": [
+            {
+              "name": "creation_id",
+              "value": "={{ $json.id }}"
+            },
+            {
+              "name": "access_token",
+              "value": "YOUR_META_PAGE_ACCESS_TOKEN"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "node-ig-publish",
+      "name": "Publish to Instagram (Meta)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [1560, 300]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "documentId": {
+          "__rl": true,
+          "value": "YOUR_GOOGLE_SHEET_ID",
+          "mode": "id"
+        },
+        "sheetName": {
+          "__rl": true,
+          "value": "Sheet1",
+          "mode": "name"
+        },
+        "columns": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "SKU": "={{ $('Pick 1 Pending Product').item.json.SKU }}",
+            "Status": "Posted"
+          },
+          "matchingColumns": ["SKU"]
+        },
+        "options": {}
+      },
+      "id": "node-sheets-update",
+      "name": "Mark Row Posted (Google Sheets)",
+      "type": "n8n-nodes-base.googleSheets",
+      "typeVersion": 4.5,
+      "position": [1780, 300]
+    }
+  ],
+  "connections": {
+    "Daily Schedule Trigger (9 AM)": {
+      "main": [[{ "node": "Read Product Queue (Google Sheets)", "type": "main", "index": 0 }]]
+    },
+    "Read Product Queue (Google Sheets)": {
+      "main": [[{ "node": "Pick 1 Pending Product", "type": "main", "index": 0 }]]
+    },
+    "Pick 1 Pending Product": {
+      "main": [
+        [
+          { "node": "Generate Caption (Gemini API)", "type": "main", "index": 0 },
+          { "node": "Generate Product Image (Hugging Face)", "type": "main", "index": 0 }
+        ]
+      ]
+    },
+    "Generate Product Image (Hugging Face)": {
+      "main": [[{ "node": "Upload Public Image (Cloudinary)", "type": "main", "index": 0 }]]
+    },
+    "Upload Public Image (Cloudinary)": {
+      "main": [[{ "node": "Create IG Media Container (Meta)", "type": "main", "index": 0 }]]
+    },
+    "Create IG Media Container (Meta)": {
+      "main": [[{ "node": "Publish to Instagram (Meta)", "type": "main", "index": 0 }]]
+    },
+    "Publish to Instagram (Meta)": {
+      "main": [[{ "node": "Mark Row Posted (Google Sheets)", "type": "main", "index": 0 }]]
+    }
+  },
+  "active": false,
+  "settings": {
+    "timezone": "Asia/Kolkata"
+  }
+}
